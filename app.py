@@ -77,15 +77,19 @@ def retrieve_best_chunk(chunks, embeddings, question, top_k=3):
     return "\n\n".join([chunks[i] for i in top_indices])
 
 def get_llm_response(prompt, system_role="You are a helpful assistant."):
-    response = client.chat.completions.create(
-        model="llama-3.1-8b-instant",
-        messages=[
-            {"role": "system", "content": system_role},
-            {"role": "user", "content": prompt}
-        ]
-    )
-    return response.choices[0].message.content
-
+    try:
+        response = client.chat.completions.create(
+            model="llama-3.1-8b-instant",
+            messages=[
+                {"role": "system", "content": system_role},
+                {"role": "user", "content": prompt}
+            ]
+        )
+        return response.choices[0].message.content
+    except Exception as e:
+        # This will verify the exact error on your screen
+        st.error(f"🚨 An error occurred: {e}") 
+        return "Error generating response."
 # ------------------------------------------------------
 # SESSION STATE MANAGEMENT
 # ------------------------------------------------------
