@@ -5,33 +5,47 @@ from sentence_transformers import SentenceTransformer
 import numpy as np
 import io
 
+# ------------------------------------------------------
+# CONFIGURATION
+# ------------------------------------------------------
+st.set_page_config(page_title="DocuMind | AI PDF Assistant", page_icon="🧠", layout="wide")
 
-# CONFIG
+# Custom CSS for a cleaner look
+st.markdown("""
+<style>
+    .stButton>button {
+        width: 100%;
+        border-radius: 5px;
+        height: 3em;
+    }
+    .reportview-container {
+        margin-top: -2em;
+    }
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
+</style>
+""", unsafe_allow_html=True)
 
-st.set_page_config(page_title="PDF Summarizer + Q&A", page_icon="📄", layout="wide")
+# Initialize Client
+try:
+    client = Groq(api_key=st.secrets["GROQ_API_KEY"])
+except Exception as e:
+    st.error("🚨 Groq API Key is missing in st.secrets!")
+    st.stop()
 
-client = Groq(api_key=st.secrets["GROQ_API_KEY"])
-
-
-# Load embedding model once
+# ------------------------------------------------------
+# CACHED FUNCTIONS
+# ------------------------------------------------------
 @st.cache_resource
 def load_model():
     return SentenceTransformer("all-MiniLM-L6-v2")
 
 embedder = load_model()
 
-
-
-# FUNCTIONS
-
-
-import io
-
 def extract_text(pdf_file):
-    pdf_bytes = pdf_file.read()               # Read uploaded file
-    pdf_stream = io.BytesIO(pdf_bytes)        # Convert to BytesIO stream
+    pdf_bytes = pdf_file.read()
+    pdf_stream = io.BytesIO(pdf_bytes)
     reader = PdfReader(pdf_stream)
-
     text = ""
     for page in reader.pages:
         try:
@@ -42,107 +56,137 @@ def extract_text(pdf_file):
             pass
     return text
 
-
-def summarize(text):
-    prompt = f"Summarize this PDF in simple language:\n\n{text}"
-    response = client.chat.completions.create(
-        model="llama-3.1-8b-instant",
-        messages=[{"role": "user", "content": prompt}]
-    )
-    return response.choices[0].message.content
-
-
-def split_chunks(text, size=1500):
+def split_chunks(text, size=1000, overlap=100):
     chunks = []
-    for i in range(0, len(text), size):
+    for i in range(0, len(text), size - overlap):
         chunks.append(text[i:i + size])
     return chunks
-
 
 def embed_chunks(chunks):
     return embedder.encode(chunks)
 
-
 def cosine_similarity_np(a, b):
-    """
-    Computes cosine similarity using pure NumPy.
-    a: (1, dim)
-    b: (N, dim)
-    """
     a_norm = a / np.linalg.norm(a, axis=1, keepdims=True)
     b_norm = b / np.linalg.norm(b, axis=1, keepdims=True)
-
     return np.dot(a_norm, b_norm.T)[0]
-
 
 def retrieve_best_chunk(chunks, embeddings, question, top_k=3):
     q_emb = embedder.encode([question])
-
     sims = cosine_similarity_np(q_emb, embeddings)
-
-    # top-k highest scores
     top_indices = np.argsort(sims)[::-1][:top_k]
+    return "\n\n".join([chunks[i] for i in top_indices])
 
-    retrieved_text = "\n\n".join([chunks[i] for i in top_indices])
-    return retrieved_text
-
-
-def answer_question(question, context):
-    prompt = f"""
-Use ONLY the following text to answer the question.
-If the answer is missing, say "Not found in the document."
-
-Context:
-{context}
-
-Question: {question}
-"""
-
+def get_llm_response(prompt, system_role="You are a helpful assistant."):
     response = client.chat.completions.create(
         model="llama-3.1-8b-instant",
-        messages=[{"role": "user", "content": prompt}]
+        messages=[
+            {"role": "system", "content": system_role},
+            {"role": "user", "content": prompt}
+        ]
     )
     return response.choices[0].message.content
 
+# ------------------------------------------------------
+# SESSION STATE MANAGEMENT
+# ------------------------------------------------------
+if "vectors_processed" not in st.session_state:
+    st.session_state.vectors_processed = False
+if "pdf_text" not in st.session_state:
+    st.session_state.pdf_text = ""
+if "chunks" not in st.session_state:
+    st.session_state.chunks = []
+if "embeddings" not in st.session_state:
+    st.session_state.embeddings = None
+if "chat_history" not in st.session_state:
+    st.session_state.chat_history = []
+if "summary" not in st.session_state:
+    st.session_state.summary = ""
 
 # ------------------------------------------------------
-# UI
+# UI LAYOUT
 # ------------------------------------------------------
 
-st.title("📄 PDF Summarizer + Q&A (with Embeddings RAG)")
+# Sidebar for Upload and Status
+with st.sidebar:
+    st.title("📂 Document Hub")
+    uploaded_pdf = st.file_uploader("Upload PDF", type="pdf")
 
-uploaded_pdf = st.file_uploader("Upload your PDF", type="pdf")
+    if uploaded_pdf:
+        # Check if it's a new file (simple check by name/size could be added here)
+        # For now, we assume if the uploader has a file, we process it if not already done.
+        
+        if not st.session_state.vectors_processed:
+            with st.status("🚀 Processing Document...", expanded=True) as status:
+                st.write("Extracting text...")
+                text = extract_text(uploaded_pdf)
+                st.session_state.pdf_text = text
+                
+                st.write("Chunking content...")
+                chunks = split_chunks(text)
+                st.session_state.chunks = chunks
+                
+                st.write("Embedding vectors...")
+                embeddings = embed_chunks(chunks)
+                st.session_state.embeddings = embeddings
+                
+                st.session_state.vectors_processed = True
+                status.update(label="✅ Ready to Chat!", state="complete", expanded=False)
+        
+        st.success(f"Loaded: {uploaded_pdf.name}")
+        
+        if st.button("🔄 Reset / Clear Memory"):
+            st.session_state.clear()
+            st.rerun()
+    else:
+        st.info("Upload a PDF to unlock features.")
 
-if uploaded_pdf:
+# Main Area
+st.title("🧠 DocuMind AI")
+st.markdown("Analyze documents, summarize content, and ask questions using local embeddings + Groq Llama 3.")
 
-    with st.spinner("Extracting text..."):
-        pdf_text = extract_text(uploaded_pdf)
+if st.session_state.vectors_processed:
+    
+    # Tabs for cleaner interface
+    tab1, tab2 = st.tabs(["📝 Summarizer", "💬 AI Chat"])
 
-    st.success("PDF loaded!")
+    # TAB 1: SUMMARY
+    with tab1:
+        st.subheader("Document Summary")
+        if st.button("Generate Summary"):
+            with st.spinner("Generating summary with Llama 3..."):
+                # Truncate text to avoid token limits (approx 25k chars ~ 6-7k tokens)
+                safe_text = st.session_state.pdf_text[:25000] 
+                prompt = f"Summarize the following document in concise professional bullet points:\n\n{safe_text}"
+                summary = get_llm_response(prompt, system_role="You are an expert summarizer.")
+                st.session_state.summary = summary
+        
+        if st.session_state.summary:
+            st.markdown(st.session_state.summary)
 
-    if st.button("Summarize PDF"):
-        with st.spinner("Summarizing..."):
-            summary = summarize(pdf_text)
-        st.subheader("📘 Summary")
-        st.write(summary)
+    # TAB 2: CHAT (RAG)
+    with tab2:
+        st.subheader("Chat with your PDF")
+        
+        # Display chat history
+        for message in st.session_state.chat_history:
+            with st.chat_message(message["role"]):
+                st.markdown(message["content"])
 
-    # Q&A Section
-    st.subheader("🔍 Ask a question from the PDF")
-    question = st.text_input("Enter your question")
+        # Chat Input
+        if question := st.chat_input("Ask something about the document..."):
+            # 1. User Message
+            st.session_state.chat_history.append({"role": "user", "content": question})
+            with st.chat_message("user"):
+                st.markdown(question)
 
-    if st.button("Ask"):
-        with st.spinner("Chunking & embedding..."):
-            chunks = split_chunks(pdf_text)
-            embeddings = embed_chunks(chunks)
-
-        with st.spinner("Retrieving best context..."):
-            context = retrieve_best_chunk(chunks, embeddings, question)
-
-        with st.spinner("Generating answer..."):
-            answer = answer_question(question, context)
-
-        st.subheader("💬 Answer")
-        st.write(answer)
-
-else:
-    st.info("Please upload a PDF to continue.")
+            # 2. AI Retrieval & Response
+            with st.chat_message("assistant"):
+                message_placeholder = st.empty()
+                with st.spinner("Thinking..."):
+                    context = retrieve_best_chunk(st.session_state.chunks, st.session_state.embeddings, question)
+                    
+                    prompt = f"""
+                    Use ONLY the context below to answer the question. If unsure, say "I couldn't find that info."
+                    
+                    Context:
+                    {context}
