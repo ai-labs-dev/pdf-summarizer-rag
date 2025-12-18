@@ -189,4 +189,4 @@ if st.session_state.vectors_processed:
                     Use ONLY the context below to answer the question. If unsure, say "I couldn't find that info."
                     
                     Context:
-                    {context}
+                    {context}"""
