@@ -159,7 +159,7 @@ if st.session_state.vectors_processed:
         if st.button("Generate Summary"):
             with st.spinner("Generating summary with Llama 3..."):
                 # Truncate text to avoid token limits (approx 25k chars ~ 6-7k tokens)
-                safe_text = st.session_state.pdf_text[:25000] 
+                safe_text = st.session_state.pdf_text[:10000] 
                 prompt = f"Summarize the following document in concise professional bullet points:\n\n{safe_text}"
                 summary = get_llm_response(prompt, system_role="You are an expert summarizer.")
                 st.session_state.summary = summary
