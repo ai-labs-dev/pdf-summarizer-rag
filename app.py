@@ -137,6 +137,12 @@ with st.sidebar:
                 status.update(label="✅ Ready to Chat!", state="complete", expanded=False)
         
         st.success(f"Loaded: {uploaded_pdf.name}")
+        st.divider()
+        st.caption("Debug Info:")
+        text_len = len(st.session_state.pdf_text)
+        st.text(f"Characters extracted: {text_len}")
+        if text_len < 100:
+            st.error("⚠️ Warning: Very little text found! This might be a scanned PDF (image-only). The AI cannot read images.")
         
         if st.button("🔄 Reset / Clear Memory"):
             st.session_state.clear()
@@ -168,6 +174,7 @@ if st.session_state.vectors_processed:
             st.markdown(st.session_state.summary)
 
     # TAB 2: CHAT (RAG)
+      # TAB 2: CHAT (RAG)
     with tab2:
         st.subheader("Chat with your PDF")
         
@@ -186,11 +193,37 @@ if st.session_state.vectors_processed:
             # 2. AI Retrieval & Response
             with st.chat_message("assistant"):
                 message_placeholder = st.empty()
-                with st.spinner("Thinking..."):
-                    context = retrieve_best_chunk(st.session_state.chunks, st.session_state.embeddings, question)
-                    
-                    prompt = f"""
-                    Use ONLY the context below to answer the question. If unsure, say "I couldn't find that info."
-                    
-                    Context:
-                    {context}"""
+                
+                try:
+                    with st.spinner("Thinking..."):
+                        # Check if we have chunks first
+                        if not st.session_state.chunks:
+                            raise ValueError("No text chunks found. Is the PDF empty or scanned?")
+
+                        # Retrieve Context
+                        context = retrieve_best_chunk(st.session_state.chunks, st.session_state.embeddings, question)
+                        
+                        # Prepare Prompt
+                        prompt = f"""
+                        Use ONLY the context below to answer the question. If you don't know, say "I don't know".
+                        
+                        Context:
+                        {context}
+                        
+                        Question: {question}
+                        """
+                        
+                        # Get Answer
+                        answer = get_llm_response(prompt)
+                        
+                        # Check for empty answer
+                        if not answer:
+                            answer = "⚠️ The AI returned an empty response. You might be hitting a rate limit."
+                        
+                        message_placeholder.markdown(answer)
+                
+                except Exception as e:
+                    answer = f"🚨 Error: {str(e)}"
+                    message_placeholder.error(answer)
+            
+            st.session_state.chat_history.append({"role": "assistant", "content": answer})
